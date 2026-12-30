@@ -159,7 +159,7 @@ contract EnryRaffle {
         Round storage r = rounds[currentRound];
         require(r.endsAt != 0 && !r.drawn, "not started");
         require(block.timestamp >= r.endsAt || r.sold == MAX_TICKETS, "running");
-        require(r.drawBlock == 0 || block.number > r.drawBlock + 250, "already closed");
+        require(r.drawBlock == 0, "already closed");
         _close(r);
     }
 
@@ -174,8 +174,9 @@ contract EnryRaffle {
         Round storage r = rounds[id];
         require(r.drawBlock != 0 && !r.drawn, "not closed");
         require(block.number > r.drawBlock, "wait block");
+        require(!_refundable(id), "refunds open");
         bytes32 bh = blockhash(r.drawBlock);
-        require(bh != bytes32(0), "block too old: call close again");
+        require(bh != bytes32(0), "block too old: refunds only");
         require(keccak256(abi.encodePacked(seed)) == r.seedHash, "bad seed");
         uint256 idx = uint256(keccak256(abi.encodePacked(seed, bh, id))) % r.sold;
         uint8 n = _numbers[id][idx];
@@ -194,7 +195,8 @@ contract EnryRaffle {
         emit RoundDrawn(id, n, w, seed, bh, prize, r.pot);
     }
 
-    /// Safety net: if a round is not drawn within 1 day after its end, every ticket can be refunded to its buyer.
+    /// Safety net: if a round is not drawn within 1 day after its end, or its draw block is older than 256 blocks,
+    /// every ticket can be refunded to its buyer. The draw block is fixed once: the operator can never re-roll.
     function refund(uint256 id, uint8 n) external nonReentrant {
         require(_refundable(id), "not refundable");
         address to = ticketOwner[id][n];
@@ -206,7 +208,9 @@ contract EnryRaffle {
 
     function _refundable(uint256 id) internal view returns (bool) {
         Round storage r = rounds[id];
-        return !r.drawn && r.endsAt != 0 && block.timestamp > uint256(r.endsAt) + 1 days;
+        if (r.drawn || r.endsAt == 0) return false;
+        if (r.drawBlock != 0 && block.number > uint256(r.drawBlock) + 256) return true;
+        return block.timestamp > uint256(r.endsAt) + 1 days;
     }
 
     function _pay(address to, uint256 v) internal {

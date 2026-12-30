@@ -1001,6 +1001,7 @@ contract EnryToken is EnryOwned {
         emit OwnershipTransferred(address(0), o);
         if (c.curveEnabled) {
             require(c.curveVirtualEth > 0, "virtual");
+            require(!c.mintable, "curve: not with mintable");
             uint256 net = _mintWithFee(address(this), total, "emission");
             curveSupply = net;
             virtualToken = net;

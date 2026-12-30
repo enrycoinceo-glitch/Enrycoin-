@@ -77,6 +77,8 @@ contract EnryStable is EnryInit {
     uint256 public transferFeeBps;
     bool public paused;
     address public guardian;
+    mapping(address => uint256) public minterReadyAt; // v1.3 (appended): new minters wait 48h once ECASH exists
+    uint256 public constant MINTER_DELAY = 48 hours;
 
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
@@ -86,6 +88,7 @@ contract EnryStable is EnryInit {
     event FeeConfig(address recipient, uint256 transferFeeBps);
     event FeeExemptSet(address indexed account, bool exempt);
     event GuardianSet(address guardian);
+    event MinterQueued(address indexed minter, uint256 readyAt);
 
     modifier onlyMinter() {
         require(isMinter[msg.sender], "not minter");
@@ -93,7 +96,7 @@ contract EnryStable is EnryInit {
     }
 
     function version() external pure returns (string memory) {
-        return "1.2.0";
+        return "1.3.0";
     }
 
     function initialize(address o, address recipient) external {
@@ -155,7 +158,20 @@ contract EnryStable is EnryInit {
         _burn(msg.sender, amount);
     }
 
+    /// Revoking is immediate. Before any ECASH exists a minter is set at once (initial setup); afterwards the first call
+    /// queues it and a second call after 48h (within 14 days) enables it, so holders see every new minter in advance.
     function setMinter(address m, bool v) external onlyOwner {
+        require(m != address(0), "zero");
+        if (v && !isMinter[m] && totalSupply != 0) {
+            uint256 t = minterReadyAt[m];
+            if (t == 0 || block.timestamp > t + 14 days) {
+                minterReadyAt[m] = block.timestamp + MINTER_DELAY;
+                emit MinterQueued(m, block.timestamp + MINTER_DELAY);
+                return;
+            }
+            require(block.timestamp >= t, "timelock 48h");
+        }
+        delete minterReadyAt[m];
         isMinter[m] = v;
         emit MinterSet(m, v);
     }
